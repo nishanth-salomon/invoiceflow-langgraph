@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InvoiceFlow on LangGraph: a demo that checks itself</title>
+<style>
+  :root { --ink:#1b1f24; --muted:#58626d; --line:#d9dee3; --bg:#f6f7f5; --card:#fff; --teal:#0f766e; --teal-soft:#d9f0ec;
+          --amber:#9a5b00; --amber-soft:#fdf0d5; --red:#b4232a; --red-soft:#fbe3e4; --blue:#1d4ed8; --blue-soft:#e0e9ff; --violet:#6d28d9; --violet-soft:#ece4fb; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+  .wrap { max-width:1120px; margin:0 auto; padding:0 24px; }
+  header { padding:40px 0 8px; }
+  h1 { font-size:2rem; line-height:1.2; margin:0 0 8px; letter-spacing:-.01em; }
+  h2 { font-size:1.2rem; margin:40px 0 12px; letter-spacing:-.005em; }
+  .lede { font-size:1.1rem; color:var(--muted); max-width:760px; margin:0; }
+  .honest { margin:20px 0 0; padding:12px 16px; background:var(--amber-soft); border-left:4px solid var(--amber); border-radius:4px; font-size:.93rem; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:24px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+  .stat b { display:block; font-size:1.7rem; line-height:1.1; color:var(--teal); }
+  .stat span { font-size:.85rem; color:var(--muted); }
+  .stage { display:grid; grid-template-columns:272px 1fr; gap:20px; align-items:start; }
+  .list { display:flex; flex-direction:column; gap:6px; }
+  .list button { text-align:left; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:inherit; cursor:pointer; color:var(--ink); }
+  .list button small { display:block; color:var(--muted); font-size:.8rem; }
+  .list button[aria-pressed="true"] { border-color:var(--teal); box-shadow:0 0 0 2px var(--teal-soft); background:#f3fbf9; }
+  button:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; }
+  .tag { display:inline-block; font-size:.72rem; font-weight:600; letter-spacing:.04em; text-transform:uppercase; padding:2px 8px; border-radius:99px; margin-right:6px; }
+  .t-approved { background:var(--teal-soft); color:#0b5c55; } .t-needs_review { background:var(--amber-soft); color:var(--amber); }
+  .t-duplicate { background:#e8eaed; color:#3c4650; } .t-rejected { background:var(--red-soft); color:var(--red); }
+  .sim { background:var(--violet-soft); color:var(--violet); }
+  svg { width:100%; height:auto; display:block; margin:6px 0 10px; }
+  .node rect { fill:#fff; stroke:#aeb7c0; stroke-width:1.5; rx:8; }
+  .node text { font:600 12.5px "Segoe UI", system-ui, sans-serif; fill:#3c4650; text-anchor:middle; }
+  .node .sub { font-weight:400; font-size:10.5px; fill:#6a7580; }
+  .node.effect rect { stroke-dasharray:0; fill:#f4f6f8; }
+  .node.on rect { fill:var(--teal-soft); stroke:var(--teal); stroke-width:2.5; } .node.on text { fill:#0b4f49; }
+  .node.end.on rect { fill:var(--teal); } .node.end.on text { fill:#fff; } .node.end.on .sub { fill:#d9f0ec; }
+  .node.endbad.on rect { fill:var(--amber-soft); stroke:var(--amber); } .node.endbad.on text { fill:#6b3f00; }
+  .node.endred.on rect { fill:var(--red-soft); stroke:var(--red); } .node.endred.on text { fill:#7d1a1f; }
+  .edge { fill:none; stroke:#b9c1c9; stroke-width:1.6; } .edge.on { stroke:var(--teal); stroke-width:3; }
+  .lbl { font:11px "Segoe UI", system-ui, sans-serif; fill:#6a7580; }
+  .controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
+  .controls button { font:inherit; padding:6px 14px; border-radius:6px; border:1px solid var(--teal); background:var(--teal); color:#fff; cursor:pointer; }
+  .events { list-style:none; padding:0; margin:12px 0 0; }
+  .events li { display:grid; grid-template-columns:78px 1fr; gap:12px; padding:9px 0; border-top:1px solid var(--line); }
+  .chip { font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; padding:2px 8px; border-radius:6px; height:fit-content; text-align:center; }
+  .k-model { background:var(--violet-soft); color:var(--violet); } .k-gate { background:var(--amber-soft); color:var(--amber); }
+  .k-policy { background:var(--red-soft); color:var(--red); } .k-human { background:var(--blue-soft); color:var(--blue); } .k-system { background:#e8eaed; color:#3c4650; }
+  code { font:.86em Consolas, "SF Mono", monospace; background:#eef0f2; padding:1px 5px; border-radius:4px; }
+  .rules { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .rule { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; font-size:.93rem; }
+  .rule b { display:block; margin-bottom:4px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; font-size:.9rem; }
+  th, td { text-align:left; padding:8px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:#eef1f3; font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  .ok { color:var(--teal); font-weight:700; } .bad { color:var(--red); font-weight:700; }
+  pre { background:#1b1f24; color:#e6edf3; padding:14px 16px; border-radius:8px; overflow:auto; font:.8rem/1.5 Consolas, monospace; }
+  ul.limits li { margin:6px 0; }
+  footer { padding:36px 0 56px; color:var(--muted); font-size:.85rem; }
+  @media (max-width:860px) { .stage { grid-template-columns:1fr; } .stats { grid-template-columns:repeat(2,1fr); } .rules { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>InvoiceFlow on LangGraph: invoice extraction that does not trust itself</h1>
+  <p class="lede">A model reads the invoice. Code decides what to believe. A person decides what to risk. This page replays real runs of the system and shows the path each one took.</p>
+  <div class="honest"><b>What is real and what is not.</b> Real: the 14 synthetic invoices (PDF text layers), every gate, the ledger, the SQLite checkpoint, the review policy and the graph. <span class="tag sim">Simulated</span> the model's mistakes in three scenarios are scripted around the free rule-based reader; no LLM was called and nothing was spent. The invoices and the rules were written by me, so these numbers describe this system on this corpus, not real-world accuracy.</div>
+  <div class="stats" id="stats"></div>
+</header>
+
+<h2>Replay a scenario</h2>
+<div class="stage">
+  <div class="list" id="list" role="group" aria-label="Scenarios"></div>
+  <div class="panel">
+    <div id="head"></div>
+    <div class="controls"><button id="replay" type="button">Replay the path</button><span id="finalTag"></span></div>
+    <svg id="graph" viewBox="0 0 820 405" role="img" aria-label="The graph, with the path of the selected scenario highlighted"></svg>
+    <ul class="events" id="events"></ul>
+  </div>
+</div>
+
+<h2>Six rules the design keeps (each has a test that fails if it is broken)</h2>
+<div class="rules">
+  <div class="rule"><b>1. The model only proposes.</b>One verdict function (<code>assess</code>) decides, the same code the plain pipeline uses. A parity test runs all 14 files through both and compares every field, issue and audit row.</div>
+  <div class="rule"><b>2. Only commit nodes write.</b>Reading and judging are pure. The ledger, vendor memory and audit log change in one place, once per run, so a retry or a resume cannot double-record.</div>
+  <div class="rule"><b>3. Loops are bounded and honest.</b>One re-read, told which field failed and never what it should be. After a human correction the model does not get another turn.</div>
+  <div class="rule"><b>4. Humans cannot approve bad data.</b>They can acknowledge risk (new vendor, round amount, bank change with a callback). Data that failed arithmetic or grounding needs a correction that passes the gates again, or a rejection.</div>
+  <div class="rule"><b>5. State survives a restart.</b>Waiting reviews live in SQLite with an explicit type allowlist. A test restarts the process under LangGraph's strict mode, which blocks anything not on the list.</div>
+  <div class="rule"><b>6. One run, one lock.</b>From ledger check to commit, a run is serialised. With the lock removed, four concurrent uploads of one invoice are all approved; a test proves it fails.</div>
+</div>
+
+<h2>Batch scorecard: 14 synthetic invoices</h2>
+<div id="batch"></div>
+
+<h2>Audit trail excerpt (append-only, written by the commit nodes)</h2>
+<pre id="audit"></pre>
+
+<h2>Honest limits</h2>
+<ul class="limits">
+  <li>Synthetic corpus written by the same person who wrote the rules. Nothing here measures real scans, skew, stamps or handwriting.</li>
+  <li>This demo never calls an LLM. The Claude and GPT readers are unchanged from the original build; the new repair re-read for them is tested with a fake client only and has not been run live.</li>
+  <li>A reviewer cannot yet resolve an ambiguous date or amount (dd/mm vs mm/dd) in the queue: corrections must match text printed on the page, and the page itself is ambiguous. That needs a reviewer-chosen locale, not a workaround.</li>
+  <li>Human corrections cover header fields only, not line items. A rejected invoice stays in the ledger, so a vendor's corrected resend with the same number is flagged as a duplicate until a person clears it.</li>
+  <li>Single process and single lock. Scaling out needs a shared ledger (a database) and a Postgres checkpointer; the graph does not change.</li>
+</ul>
+<footer>Generated <span id="gen"></span> by <code>demo/run_demo.py</code>. Open source structure: <code>src/invoiceflow/graph.py</code> (orchestrator), <code>review.py</code> (policy), <code>graph_api.py</code> (HTTP review queue).</footer>
+</div>
+
+<script>
+const DATA = {"scenarios": [{"id": "clean", "title": "A clean invoice goes straight through", "file": "01_acme_clean.pdf", "story": "Known vendor, arithmetic adds up, every value appears in the document text. No model re-read, no human.", "simulated": false, "events": [{"kind": "system", "text": "Every gate passed: Acme Web Services Ltd, invoice INV-2026-0412, total 1100.52."}, {"kind": "system", "text": "Committed once: ledger row, vendor memory, audit row."}], "trail": ["ingest", "extract", "assess", "commit_approved"], "final": "approved", "reviewed_by": ""}, {"id": "repair", "title": "The model misreads a digit: one targeted re-read fixes it", "file": "05_cedar_vat.pdf", "story": "SIMULATED: the first reading has one wrong digit in the total. The gates notice; the model is told WHICH field failed (never what it should be) and re-reads once. The same gates judge the new reading.", "simulated": true, "events": [{"kind": "model", "text": "First reading: the total has a wrong last digit."}, {"kind": "gate", "text": "Gates blocked it: UNGROUNDED_FIELD"}, {"kind": "system", "text": "Repair told the model only the failing fields: ['total']. Re-read once."}, {"kind": "gate", "text": "Re-assessed by the same gates: blocking now = none. Fields the re-read changed: ['total']."}], "trail": ["ingest", "extract", "assess", "repair", "assess", "commit_approved"], "final": "approved", "reviewed_by": ""}, {"id": "liar", "title": "A repair that invents numbers cannot launder them", "file": "04_harbor_discount.pdf", "story": "SIMULATED: first reading is wrong, and the re-read answers with a made-up total and a matching subtotal so the arithmetic works. The grounding gate checks the numbers exist in the document. They do not.", "simulated": true, "events": [{"kind": "model", "text": "First reading wrong; the single allowed re-read returns $2,000.00 / $1,918.48 (arithmetically consistent, but invented)."}, {"kind": "gate", "text": "Gates after the re-read: TOTAL_MISMATCH: expected 6376.48 (subtotal - discount + tax) but total is 2000.00; UNGROUNDED_FIELD: '$2,000.00' does not appear in the document text; the extractor may have invented it"}, {"kind": "system", "text": "No second repair (bounded at one). Parked in the review queue; resend would be caught as a duplicate."}, {"kind": "policy", "text": "A reviewer clicks Approve. Refused: cannot approve data that failed ['TOTAL_MISMATCH', 'UNGROUNDED_FIELD']: submit a correction or reject"}, {"kind": "human", "text": "Reviewer rejects with a reason. Recorded in the audit log."}], "trail": ["ingest", "extract", "assess", "repair", "assess", "commit_review", "human_review", "commit_rejected"], "final": "rejected", "reviewed_by": "asha.k"}, {"id": "duplicate", "title": "A byte-identical resend is stopped without any model call", "file": "09_acme_exact_duplicate.pdf", "story": "Same file as invoice 1, sent again. Detected by the document hash before anything is paid twice.", "simulated": false, "events": [{"kind": "gate", "text": "DUPLICATE_FILE: identical file already processed as 01_acme_clean.pdf"}], "trail": ["ingest", "extract", "assess", "commit_duplicate"], "final": "duplicate", "reviewed_by": ""}, {"id": "bank", "title": "Changed bank details: a click is not enough", "file": "11_bluepeak_bank_change.pdf", "story": "The classic payment-fraud pattern. A reviewer may acknowledge the risk, but only with a recorded callback to the vendor.", "simulated": false, "events": [{"kind": "gate", "text": "BANK_CHANGED: bank details differ from the ones on file for this vendor (common fraud pattern)"}, {"kind": "system", "text": "Waiting in the queue. Options shown to the reviewer: [\"BANK_CHANGED\"] needs callback_verified."}, {"kind": "policy", "text": "Approve without a callback. Refused: ['BANK_CHANGED'] needs callback_verified=true (confirmed with the vendor on a known number)"}, {"kind": "human", "text": "Approve with callback_verified=true. Vendor memory now holds the confirmed account."}], "trail": ["ingest", "extract", "assess", "commit_review", "human_review", "commit_human_approved"], "final": "approved", "reviewed_by": "asha.k"}, {"id": "math", "title": "Wrong arithmetic on the document: approval is not an option", "file": "06_acme_math_error.pdf", "story": "The printed total is 90.00 too high. Approving would export wrong data, so the only ways forward are a correction that passes the gates or a rejection.", "simulated": false, "events": [{"kind": "gate", "text": "TOTAL_MISMATCH: expected 1100.52 (subtotal - discount + tax) but total is 1190.52"}, {"kind": "system", "text": "Reviewer sees: can_approve=False, must correct or reject: ['TOTAL_MISMATCH']."}, {"kind": "policy", "text": "Approve. Refused: cannot approve data that failed ['TOTAL_MISMATCH']: submit a correction or reject"}, {"kind": "human", "text": "Rejected with a reason."}], "trail": ["ingest", "extract", "assess", "commit_review", "human_review", "commit_rejected"], "final": "rejected", "reviewed_by": "asha.k"}, {"id": "correct", "title": "A human correction goes back through the gates", "file": "02_nordlicht_eu.pdf", "story": "SIMULATED misread with the repair loop switched off, so a person fixes it. A made-up correction is refused by the grounding gate; the value actually printed on the page passes.", "simulated": true, "events": [{"kind": "gate", "text": "UNGROUNDED_FIELD: '\u20ac4.035,70' does not appear in the document text; the extractor may have invented it"}, {"kind": "human", "text": "Reviewer types a total of EUR 777,77 (not on the document)."}, {"kind": "gate", "text": "Re-assessed by the same gates: TOTAL_MISMATCH: expected 4035.77 (subtotal - discount + tax) but total is 777.77; UNGROUNDED_FIELD: 'EUR 777,77' does not appear in the document text; the extractor may have invented it. Back in the queue, nothing approved."}, {"kind": "human", "text": "Reviewer corrects to the printed value: \u20ac4.035,77."}, {"kind": "gate", "text": "Re-assessed: all gates pass. Approved, attributed to the reviewer. Its own earlier ledger row is not mistaken for a duplicate."}], "trail": ["ingest", "extract", "assess", "commit_review", "human_review", "apply_correction", "assess", "commit_review", "human_review", "apply_correction", "assess", "commit_approved"], "final": "approved", "reviewed_by": "asha.k"}, {"id": "restart", "title": "A review waits through a process restart", "file": "12_zenith_round_new_vendor.pdf", "story": "New vendor and a round amount: the system is right to ask a person. The app is then 'restarted' (all objects rebuilt from the SQLite checkpoint and the JSONL files) before the reviewer answers.", "simulated": false, "events": [{"kind": "gate", "text": "NEW_VENDOR: first invoice from this vendor; ROUND_AMOUNT: round total 5000.00"}, {"kind": "system", "text": "Paused. thread_id=8ead6c92... saved to reviews.sqlite."}, {"kind": "system", "text": "PROCESS RESTARTED. New app sees 1 waiting review(s): ['12_zenith_round_new_vendor.pdf']."}, {"kind": "human", "text": "Reviewer approves the risk flags; resumed exactly where it stopped."}], "trail": ["ingest", "extract", "assess", "commit_review", "human_review", "commit_human_approved"], "final": "approved", "reviewed_by": "asha.k"}, {"id": "corrupt", "title": "A corrupt upload is a review item, never a crash", "file": "(corrupt bytes named broken.pdf)", "story": "The reader raises. The graph catches it at the extract node and routes to a failure commit with a plain reason.", "simulated": false, "events": [{"kind": "gate", "text": "EXTRACTION_FAILED: FileDataError: Failed to open file 'C:\\\\Users\\\\nisha\\\\AppData\\\\Local\\\\Temp\\\\invoiceflow_demo_udekqrrg\\\\broken.pdf'."}], "trail": ["ingest", "extract(failed)", "commit_failed"], "final": "needs_review", "reviewed_by": ""}], "batch": [{"file": "01_acme_clean.pdf", "expected": "approved", "got": "approved", "match": true, "why": "clean baseline", "codes": []}, {"file": "02_nordlicht_eu.pdf", "expected": "approved", "got": "approved", "match": true, "why": "EUR, decimal comma, dotted dates, VAT", "codes": []}, {"file": "03_bluepeak_multipage.pdf", "expected": "approved", "got": "approved", "match": true, "why": "60 line items over two pages with a repeated header", "codes": []}, {"file": "04_harbor_discount.pdf", "expected": "approved", "got": "approved", "match": true, "why": "discount line, INR, GST", "codes": []}, {"file": "05_cedar_vat.pdf", "expected": "approved", "got": "approved", "match": true, "why": "GBP, VAT 20%", "codes": []}, {"file": "06_acme_math_error.pdf", "expected": "needs_review", "got": "needs_review", "match": true, "why": "printed total is 90.00 too high", "codes": ["TOTAL_MISMATCH"]}, {"file": "07_missing_number.pdf", "expected": "needs_review", "got": "needs_review", "match": true, "why": "no invoice number printed", "codes": ["MISSING_FIELD"]}, {"file": "08_ambiguous_date.pdf", "expected": "needs_review", "got": "needs_review", "match": true, "why": "03/04/2026 could be 3 April or 4 March", "codes": ["AMBIGUOUS_DATE"]}, {"file": "09_acme_exact_duplicate.pdf", "expected": "duplicate", "got": "duplicate", "match": true, "why": "byte-identical resend of 01", "codes": ["DUPLICATE_FILE"]}, {"file": "10_acme_near_duplicate.pdf", "expected": "needs_review", "got": "needs_review", "match": true, "why": "same vendor and amount, invoice number differs by one digit", "codes": ["NEAR_DUPLICATE"]}, {"file": "11_bluepeak_bank_change.pdf", "expected": "needs_review", "got": "needs_review", "match": true, "why": "bank account differs from the one on file", "codes": ["BANK_CHANGED"]}, {"file": "12_zenith_round_new_vendor.pdf", "expected": "needs_review", "got": "needs_review", "match": true, "why": "new vendor and a round 5,000.00 total", "codes": ["NEW_VENDOR", "ROUND_AMOUNT"]}, {"file": "13_harbor_scan_only.pdf", "expected": "needs_review", "got": "needs_review", "match": true, "why": "image-only scan: no text layer to verify against", "codes": ["MISSING_FIELD", "NO_VERIFICATION"]}, {"file": "14_cedar_due_before_date.pdf", "expected": "needs_review", "got": "needs_review", "match": true, "why": "due date earlier than invoice date", "codes": ["DUE_BEFORE_DATE"]}], "wrong_approved": 0, "audit": [{"ts": "2026-12-15T06:40:52+00:00", "file": "06_acme_math_error.pdf", "sha256": "f1a3e2a0800754760d406941702022703d16138c3130e04069f7194b3e21f9d8", "method": "text-layer-rules", "status": "needs_review", "vendor": "Acme Web Services Ltd", "invoice_number": "INV-2026-0430", "total": "1190.52", "reviewed_by": "", "review_note": "", "trail": ["ingest", "extract", "assess", "commit_review"], "issues": [{"code": "TOTAL_MISMATCH", "field": "total", "severity": "block", "message": "expected 1100.52 (subtotal - discount + tax) but total is 1190.52"}]}, {"ts": "2026-12-15T06:40:52+00:00", "file": "06_acme_math_error.pdf", "sha256": "f1a3e2a0800754760d406941702022703d16138c3130e04069f7194b3e21f9d8", "method": "text-layer-rules", "status": "rejected", "vendor": "Acme Web Services Ltd", "invoice_number": "INV-2026-0430", "total": "1190.52", "reviewed_by": "asha.k", "review_note": "vendor to issue a corrected invoice", "trail": ["ingest", "extract", "assess", "commit_review", "human_review", "commit_rejected"], "issues": [{"code": "TOTAL_MISMATCH", "field": "total", "severity": "block", "message": "expected 1100.52 (subtotal - discount + tax) but total is 1190.52"}]}, {"ts": "2026-12-15T06:40:52+00:00", "file": "02_nordlicht_eu.pdf", "sha256": "987e7e7d85308038492f67e4eed0955ed4e65fafc2721ddc65d8184e088f7ece", "method": "text-layer-rules", "status": "needs_review", "vendor": "Nordlicht Software GmbH", "invoice_number": "RE-88213", "total": "4035.70", "reviewed_by": "", "review_note": "", "trail": ["ingest", "extract", "assess", "commit_review"], "issues": [{"code": "UNGROUNDED_FIELD", "field": "total", "severity": "block", "message": "'\u20ac4.035,70' does not appear in the document text; the extractor may have invented it"}]}, {"ts": "2026-12-15T06:40:52+00:00", "file": "02_nordlicht_eu.pdf", "sha256": "987e7e7d85308038492f67e4eed0955ed4e65fafc2721ddc65d8184e088f7ece", "method": "text-layer-rules+human-correction", "status": "needs_review", "vendor": "Nordlicht Software GmbH", "invoice_number": "RE-88213", "total": "777.77", "reviewed_by": "", "review_note": "", "trail": ["ingest", "extract", "assess", "commit_review", "human_review", "apply_correction", "assess", "commit_review"], "issues": [{"code": "TOTAL_MISMATCH", "field": "total", "severity": "block", "message": "expected 4035.77 (subtotal - discount + tax) but total is 777.77"}, {"code": "UNGROUNDED_FIELD", "field": "total", "severity": "block", "message": "'EUR 777,77' does not appear in the document text; the extractor may have invented it"}]}, {"ts": "2026-12-15T06:40:52+00:00", "file": "02_nordlicht_eu.pdf", "sha256": "987e7e7d85308038492f67e4eed0955ed4e65fafc2721ddc65d8184e088f7ece", "method": "text-layer-rules+human-correction+human-correction", "status": "approved", "vendor": "Nordlicht Software GmbH", "invoice_number": "RE-88213", "total": "4035.77", "reviewed_by": "asha.k", "review_note": "re-read the PDF carefully", "trail": ["ingest", "extract", "assess", "commit_review", "human_review", "apply_correction", "assess", "commit_review", "human_review", "apply_correction", "assess", "commit_approved"], "issues": []}, {"ts": "2026-12-15T06:40:52+00:00", "file": "12_zenith_round_new_vendor.pdf", "sha256": "59d32cb1a3b99433653a89d6c74c551331cc291aecc9013b32c4e6c913b96b13", "method": "text-layer-rules", "status": "needs_review", "vendor": "Zenith Consulting LLC", "invoice_number": "ZC-0001", "total": "5000.00", "reviewed_by": "", "review_note": "", "trail": ["ingest", "extract", "assess", "commit_review"], "issues": [{"code": "NEW_VENDOR", "field": "vendor", "severity": "block", "message": "first invoice from this vendor"}, {"code": "ROUND_AMOUNT", "field": "total", "severity": "block", "message": "round total 5000.00"}]}, {"ts": "2026-12-15T06:40:52+00:00", "file": "12_zenith_round_new_vendor.pdf", "sha256": "59d32cb1a3b99433653a89d6c74c551331cc291aecc9013b32c4e6c913b96b13", "method": "text-layer-rules", "status": "approved", "vendor": "Zenith Consulting LLC", "invoice_number": "ZC-0001", "total": "5000.00", "reviewed_by": "asha.k", "review_note": "new supplier onboarded by procurement, PO 4471", "trail": ["ingest", "extract", "assess", "commit_review", "human_review", "commit_human_approved"], "issues": [{"code": "NEW_VENDOR", "field": "vendor", "severity": "block", "message": "first invoice from this vendor"}, {"code": "ROUND_AMOUNT", "field": "total", "severity": "block", "message": "round total 5000.00"}]}, {"ts": "2026-12-15T06:40:52+00:00", "file": "broken.pdf", "sha256": "bfb3f849ad263b9d7270e814b2d2ad9b1a8b39ead39b823858349e6d1a8291a2", "method": "failed", "status": "needs_review", "vendor": "", "invoice_number": "", "total": null, "reviewed_by": "", "review_note": "", "trail": ["ingest", "extract(failed)", "commit_failed"], "issues": [{"code": "EXTRACTION_FAILED", "field": "document", "severity": "block", "message": "FileDataError: Failed to open file 'C:\\\\Users\\\\nisha\\\\AppData\\\\Local\\\\Temp\\\\invoiceflow_demo_udekqrrg\\\\broken.pdf'."}]}], "generated": "2026-12-15"};
+const NODES = {
+  ingest:{x:20,y:30,t:"ingest",s:"hash the file"}, extract:{x:200,y:30,t:"extract",s:"model proposes"}, assess:{x:380,y:30,t:"assess",s:"gates decide"},
+  commit_approved:{x:640,y:30,t:"commit_approved",s:"write once",c:"end"}, commit_duplicate:{x:640,y:100,t:"commit_duplicate",s:"no write",c:"endbad"},
+  commit_failed:{x:200,y:100,t:"commit_failed",s:"unreadable file",c:"endbad"}, repair:{x:380,y:100,t:"repair",s:"one targeted re-read"},
+  commit_review:{x:380,y:190,t:"commit_review",s:"park + audit",c:"effect"}, human_review:{x:380,y:280,t:"human_review",s:"pause for a person"},
+  commit_human_approved:{x:640,y:280,t:"commit_human_approved",s:"approved by a person",c:"end"}, commit_rejected:{x:640,y:350,t:"commit_rejected",s:"rejected by a person",c:"endred"},
+  apply_correction:{x:140,y:280,t:"apply_correction",s:"re-enters the gates"}
+};
+const W=150,H=40;
+const EDGES = {
+  "ingest>extract":"M170 50 H200", "extract>assess":"M350 50 H380", "extract>commit_failed":"M275 70 V100",
+  "assess>commit_approved":"M530 45 H640", "assess>commit_duplicate":"M530 62 L640 118", "assess>repair":"M420 70 V100", "repair>assess":"M490 100 V70",
+  "assess>commit_review":"M530 68 H590 V210 H530", "commit_review>human_review":"M455 230 V280",
+  "human_review>commit_human_approved":"M530 300 H640", "human_review>commit_rejected":"M530 312 H590 V370 H640",
+  "human_review>apply_correction":"M380 300 H290", "apply_correction>assess":"M140 300 H100 V160 H360 V62 H380"
+};
+const LABELS = [{x:545,y:24,t:"clean"},{x:596,y:128,t:"resend"},{x:499,y:94,t:"data gate failed"},{x:462,y:178,t:"blocked"},{x:600,y:232,t:"blocked: risk or data"},
+  {x:555,y:294,t:"approve"},{x:555,y:366,t:"reject"},{x:300,y:292,t:"correct"}];
+const svg = document.getElementById("graph");
+const NS = "http://www.w3.org/2000/svg";
+function el(n, a={}, p=svg){ const e=document.createElementNS(NS,n); for(const k in a) e.setAttribute(k,a[k]); p.appendChild(e); return e; }
+const defs = el("defs"); const mk = el("marker",{id:"ar",viewBox:"0 0 10 10",refX:"9",refY:"5",markerWidth:"7",markerHeight:"7",orient:"auto-start-reverse"},defs); el("path",{d:"M0 0 L10 5 L0 10 z",fill:"#8b96a1"},mk);
+const edgeEls={}, nodeEls={};
+for (const k in EDGES) edgeEls[k]=el("path",{d:EDGES[k],class:"edge","marker-end":"url(#ar)"});
+for (const l of LABELS) { const t=el("text",{x:l.x,y:l.y,class:"lbl"}); t.textContent=l.t; }
+for (const k in NODES) { const n=NODES[k]; const g=el("g",{class:"node "+(n.c||"")}); el("rect",{x:n.x,y:n.y,width:W,height:H},g);
+  el("text",{x:n.x+W/2,y:n.y+17,"font-size":n.t.length>18?11.5:13},g).textContent=n.t; el("text",{x:n.x+W/2,y:n.y+31,class:"sub"},g).textContent=n.s; nodeEls[k]=g; }
+const clean = s => s.replace(/\(.*\)$/,"");
+let timer=null, current=null;
+function paint(trail, upto){
+  Object.values(nodeEls).forEach(g=>g.classList.remove("on")); Object.values(edgeEls).forEach(e=>e.classList.remove("on"));
+  const t = trail.map(clean).slice(0,upto);
+  t.forEach((n,i)=>{ if(nodeEls[n]) nodeEls[n].classList.add("on"); if(i>0){ const k=t[i-1]+">"+n; if(edgeEls[k]) edgeEls[k].classList.add("on"); } });
+}
+function play(){
+  clearInterval(timer); const trail=current.trail; let i=0;
+  if (matchMedia("(prefers-reduced-motion:reduce)").matches) { paint(trail, trail.length); return; }
+  paint(trail,0); timer=setInterval(()=>{ i++; paint(trail,i); if(i>=trail.length) clearInterval(timer); }, 420);
+}
+function show(s, btn){
+  current=s; document.querySelectorAll("#list button").forEach(b=>b.setAttribute("aria-pressed", b===btn?"true":"false"));
+  document.getElementById("head").innerHTML = `<h3 style="margin:0 0 4px">${s.title}</h3><p style="margin:0 0 8px;color:var(--muted)">${s.story}</p><p style="margin:0 0 6px"><code>${s.file}</code></p>`;
+  document.getElementById("finalTag").innerHTML = `<span class="tag t-${s.final}">${s.final.replace("_"," ")}</span>` + (s.reviewed_by?`<span class="tag" style="background:var(--blue-soft);color:var(--blue)">decided by ${s.reviewed_by}</span>`:"") + (s.simulated?`<span class="tag sim">simulated model mistake</span>`:"");
+  document.getElementById("events").innerHTML = s.events.map(e=>`<li><span class="chip k-${e.kind}">${e.kind}</span><span>${e.text.replace(/</g,"&lt;")}</span></li>`).join("");
+  play();
+}
+const list=document.getElementById("list");
+DATA.scenarios.forEach((s,i)=>{ const b=document.createElement("button"); b.type="button"; b.setAttribute("aria-pressed","false");
+  b.innerHTML=`${i+1}. ${s.title}<small>${s.final.replace("_"," ")}${s.simulated?" · simulated":""}</small>`; b.onclick=()=>show(s,b); list.appendChild(b); });
+document.getElementById("replay").onclick=()=>play();
+const startIdx = Math.min(DATA.scenarios.length-1, Math.max(0, (parseInt(location.hash.slice(1))||1)-1));
+show(DATA.scenarios[startIdx], list.children[startIdx]);
+
+const m = DATA.batch.filter(r=>r.match).length;
+document.getElementById("stats").innerHTML = [[`${m}/${DATA.batch.length}`,"invoices routed as expected"],[DATA.wrong_approved,"approved with wrong data"],[DATA.scenarios.length,"scripted scenarios replayed"],["1","model re-read at most, then a person"]]
+  .map(([a,b])=>`<div class="stat"><b>${a}</b><span>${b}</span></div>`).join("");
+document.getElementById("batch").innerHTML = `<table><thead><tr><th>File</th><th>Expected</th><th>Got</th><th></th><th>Why it is in the corpus</th><th>Blocking gates</th></tr></thead><tbody>`+
+  DATA.batch.map(r=>`<tr><td><code>${r.file}</code></td><td>${r.expected.replace("_"," ")}</td><td>${r.got.replace("_"," ")}</td><td class="${r.match?"ok":"bad"}">${r.match?"match":"MISMATCH"}</td><td>${r.why}</td><td>${r.codes.map(c=>`<code>${c}</code>`).join(" ")||"none"}</td></tr>`).join("")+`</tbody></table>`;
+document.getElementById("audit").textContent = DATA.audit.map(a=>JSON.stringify({status:a.status,file:a.file,reviewed_by:a.reviewed_by||undefined,note:a.review_note||undefined,trail:a.trail.join(">"),issues:a.issues.filter(i=>i.severity==="block").map(i=>i.code)})).join("\n");
+document.getElementById("gen").textContent = DATA.generated;
+</script>
+</body>
+</html>
