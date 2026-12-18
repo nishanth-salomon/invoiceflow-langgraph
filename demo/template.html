@@ -85,7 +85,7 @@
 <h2>Six rules the design keeps (each has a test that fails if it is broken)</h2>
 <div class="rules">
   <div class="rule"><b>1. The model only proposes.</b>One verdict function (<code>assess</code>) decides, the same code the plain pipeline uses. A parity test runs all 14 files through both and compares every field, issue and audit row.</div>
-  <div class="rule"><b>2. Only commit nodes write.</b>Reading and judging are pure. The ledger, vendor memory and audit log change in one place, once per run, so a retry or a resume cannot double-record.</div>
+  <div class="rule"><b>2. Only commit nodes write.</b>Reading and judging are pure. The ledger, vendor memory and audit log change only there. The ledger holds one row per document, updated when a person decides.</div>
   <div class="rule"><b>3. Loops are bounded and honest.</b>One re-read, told which field failed and never what it should be. After a human correction the model does not get another turn.</div>
   <div class="rule"><b>4. Humans cannot approve bad data.</b>They can acknowledge risk (new vendor, round amount, bank change with a callback). Data that failed arithmetic or grounding needs a correction that passes the gates again, or a rejection.</div>
   <div class="rule"><b>5. State survives a restart.</b>Waiting reviews live in SQLite with an explicit type allowlist. A test restarts the process under LangGraph's strict mode, which blocks anything not on the list.</div>
@@ -122,6 +122,7 @@ const NODES = {
 const W=150,H=40;
 const EDGES = {
   "ingest>extract":"M170 50 H200", "extract>assess":"M350 50 H380", "extract>commit_failed":"M275 70 V100",
+  "commit_failed>human_review":"M320 140 V255 H400 V280",
   "assess>commit_approved":"M530 45 H640", "assess>commit_duplicate":"M530 62 L640 118", "assess>repair":"M420 70 V100", "repair>assess":"M490 100 V70",
   "assess>commit_review":"M530 68 H590 V210 H530", "commit_review>human_review":"M455 230 V280",
   "human_review>commit_human_approved":"M530 300 H640", "human_review>commit_rejected":"M530 312 H590 V370 H640",

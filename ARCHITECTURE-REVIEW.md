@@ -25,7 +25,9 @@ Design rules, each enforced by a test (`tests/test_graph.py`, `test_graph_api.py
 5. **Durable state.** SQLite checkpoint with a type allowlist; a paused review survives a process restart (tested under strict deserialization).
 6. **One lock from ledger check to commit.** Otherwise two uploads of one invoice can both be approved.
 
-Also: unique thread id per run; a document waiting for review is already in the ledger, so a resend is flagged as a duplicate while it waits; an unreadable file becomes a review item instead of a crash.
+Also: unique thread id per run; a document waiting for review is already in the ledger, so a resend is flagged as a duplicate while it waits; an unreadable file waits in the review queue (it can only be rejected) instead of crashing.
+
+Fixed on 2026-12-16, after a later probe of this build: unreadable files were marked `needs_review` but never entered the queue; the ledger kept `needs_review` after a reviewer decided; a failed correction added a second ledger row. Each now has a test that failed before the fix.
 
 ## 3. Defects found in my own work while building (the useful part)
 

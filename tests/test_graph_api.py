@@ -92,5 +92,6 @@ def test_validation_errors_and_auth(tmp_path):
 def test_a_corrupt_file_is_a_review_item_not_a_500(tmp_path):
     c, h = make(tmp_path)
     r = c.post("/invoices", files={"file": ("bad.pdf", b"not a pdf", "application/pdf")})
-    assert r.status_code == 200 and r.json()["status"] == "needs_review" and r.json()["awaiting_review"] is False
+    assert r.status_code == 200 and r.json()["status"] == "needs_review" and r.json()["awaiting_review"] is True
     assert r.json()["issues"][0]["code"] == "EXTRACTION_FAILED"
+    assert [x["thread_id"] for x in c.get("/reviews").json()] == [r.json()["thread_id"]]

@@ -205,12 +205,16 @@ def main():
 
     # 9 corrupt file ----------------------------------------------------------------------------------------------------------------
     s = Scenario("corrupt", "A corrupt upload is a review item, never a crash", "(corrupt bytes named broken.pdf)",
-                 "The reader raises. The graph catches it at the extract node and routes to a failure commit with a plain reason.")
+                 "The reader raises. The graph records a plain reason and puts the file in the review queue. There is no data to "
+                 "approve or correct, so the reviewer rejects it and asks for a readable copy.")
     bad = work / "broken.pdf"
     bad.write_bytes(b"this is not a pdf")
     r = flow.run(bad)
     s.ev("gate", "; ".join(blocking(r.decision)))
-    scen.append(s.done(r.decision))
+    s.ev("system", "Waiting in the review queue. Allowed: reject only.")
+    d = flow.review(r.thread_id, {"action": "reject", "reviewer": "asha.k", "reason": "file is damaged, ask the vendor to resend"})
+    s.ev("human", "Reviewer rejects it; a readable copy can be uploaded as a new document.")
+    scen.append(s.done(d))
 
     audit_rows = [json.loads(x) for x in (data / "audit.jsonl").read_text().splitlines()]
 

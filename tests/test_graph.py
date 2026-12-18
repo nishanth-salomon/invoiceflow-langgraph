@@ -14,6 +14,7 @@ from invoiceflow.extractors import ClaudeVisionExtractor, FallbackExtractor, Tex
 from invoiceflow.graph import GraphInvoiceFlow, durable_checkpointer
 from invoiceflow.ledger import Ledger
 from invoiceflow.models import Issue, Status
+from invoiceflow.normalize import norm_number
 from invoiceflow.pipeline import Pipeline
 from invoiceflow.review import ReviewPolicyError, check_decision, options_for
 from invoiceflow.validate import VendorMemory
@@ -105,7 +106,7 @@ def test_unreadable_file_is_a_review_item_not_a_crash(tmp_path):
     bad.write_bytes(b"not a pdf at all")
     g = flow(human=True)
     r = g.run(bad)
-    assert r.decision.status is Status.REVIEW and codes(r.decision) == {"EXTRACTION_FAILED"} and not r.awaiting_review
+    assert r.decision.status is Status.REVIEW and codes(r.decision) == {"EXTRACTION_FAILED"} and r.awaiting_review
 
 
 # ---- bounded repair: help the model, never trust it -------------------------------------------------------------------------
@@ -309,3 +310,59 @@ def test_the_graph_renders_and_has_the_expected_nodes():
     assert {"ingest", "extract", "assess", "repair", "commit_review", "human_review", "apply_correction", "commit_human_approved",
             "commit_rejected", "commit_approved", "commit_duplicate", "commit_failed"} <= nodes
     assert "assess" in flow(human=True).mermaid()
+
+
+# ---- unreadable files reach the queue; the ledger holds one row per document with its current status ----------------------
+def no(**kw):
+    return {"action": "reject", "reviewer": "asha", "reason": "vendor to reissue", **kw}
+
+
+def statuses(g):
+    return [r["status"] for r in g.ledger.rows]
+
+
+def test_an_unreadable_file_waits_in_the_queue_and_can_only_be_rejected(tmp_path):
+    bad = tmp_path / "broken.pdf"
+    bad.write_bytes(b"not a pdf at all")
+    g = flow(human=True)
+    r = g.run(bad)
+    assert r.awaiting_review and [p["thread_id"] for p in g.pending_reviews()] == [r.thread_id]
+    opts = g.pending(r.thread_id)["options"]
+    assert opts["can_approve"] is False and opts["can_correct"] is False
+    with pytest.raises(ReviewPolicyError, match="cannot approve"):
+        g.review(r.thread_id, ok())
+    with pytest.raises(ReviewPolicyError, match="cannot be corrected"):
+        g.review(r.thread_id, {"action": "correct", "reviewer": "asha", "reason": "typed it in", "corrections": {"total": "1"}})
+    assert g.review(r.thread_id, no()).status is Status.REJECTED and g.pending_reviews() == [] and g.ledger.rows == []
+
+
+@pytest.mark.parametrize("name,decision,final", [
+    ("12_zenith_round_new_vendor.pdf", ok(), "approved"),
+    ("06_acme_math_error.pdf", no(), "rejected"),
+])
+def test_the_ledger_shows_the_reviewers_decision(tmp_path, name, decision, final):
+    g = GraphInvoiceFlow(TextLayerExtractor(), Config(), Ledger(tmp_path / "l.jsonl"), memory(), None, TODAY, human_review=True)
+    r = g.run(CORPUS / name)
+    assert statuses(g) == ["needs_review"]
+    g.review(r.thread_id, decision)
+    assert statuses(g) == [final]
+    assert [x["status"] for x in Ledger(tmp_path / "l.jsonl").rows] == [final]  # and after a restart
+
+
+def test_corrections_update_the_documents_row_instead_of_adding_rows():
+    g = flow(Scripted(first=flip_total_digit), human=True, cfg=Config(max_repairs=0))
+    r = g.run(CORPUS / "01_acme_clean.pdf")
+    fix = lambda v: {"action": "correct", "reviewer": "asha", "reason": "read from the page", "corrections": {"total": v}}
+    g.review(r.thread_id, fix("$777.77"))
+    assert statuses(g) == ["needs_review"]
+    g.review(r.thread_id, fix("$1,100.52"))
+    assert statuses(g) == ["approved"] and g.ledger.rows[0]["total"] == "1100.52"
+
+
+def test_a_correction_that_turns_out_to_be_a_duplicate_is_marked_so_in_the_ledger():
+    g = flow(Scripted(first=lambda raw: {**raw, "invoice_number": None}), human=True, cfg=Config(max_repairs=0))
+    r = g.run(CORPUS / "01_acme_clean.pdf")
+    number = TextLayerExtractor().extract(CORPUS / "01_acme_clean.pdf")["invoice_number"]
+    g.ledger.rows.append({**g.ledger.rows[0], "sha256": "other", "file": "earlier.pdf", "number": norm_number(number)})
+    d = g.review(r.thread_id, {"action": "correct", "reviewer": "asha", "reason": "read from the page", "corrections": {"invoice_number": number}})
+    assert d.status is Status.DUPLICATE and statuses(g) == ["duplicate", "needs_review"]

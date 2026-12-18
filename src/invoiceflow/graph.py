@@ -8,13 +8,13 @@
                  |          \\--(blocking issue)--> commit_review --> [human_review] --approve--> commit_human_approved
                  |                                                         |  \\--reject-----> commit_rejected
                  |                                                         \\--correct--> apply_correction --> assess
-                 \\--(extractor raised)--> commit_failed
+                 \\--(extractor raised)--> commit_failed --> [human_review] --reject--> commit_rejected
 
 Design rules (each one is enforced by a test):
  1. The model only proposes. `assess` (normalise + validate + ledger check) is the only place a verdict comes from, and it is
     the SAME code the plain Pipeline uses, so with the repair loop off the two produce identical decisions (parity test).
- 2. Pure nodes read; only `commit_*` nodes write (ledger, vendor memory, audit). A run commits exactly once, so a retry or a
-    resume can never double-record.
+ 2. Pure nodes read; only `commit_*` nodes write (ledger, vendor memory, audit). The ledger holds one row per document: a
+    later commit (a correction, a reviewer's decision) updates that row. The audit log keeps every step.
  3. Loops are bounded. A repair is one re-read that is told which fields failed, never what they should be. After a human
     correction there are no more model repairs: the human's reading wins, and the gates still judge it.
  4. A human cannot approve data that failed a data gate; they correct it (back through the gates) or reject it. See review.py.
@@ -148,14 +148,20 @@ class GraphInvoiceFlow:
         hist.append({"repair": "ok", "changed": changed})
         return {"raw": new, "attempts": state["attempts"] + 1, "history": hist, "trail": ["repair"]}
 
+    def _settle(self, state, status):
+        """A document already in the ledger (it was parked for a person) gets its new status on that same row."""
+        if state.get("parked"):
+            self.ledger.record(state["invoice"], state["sha"], state["name"], status.value)
+
     def _commit_failed(self, state):
         issue = Issue("EXTRACTION_FAILED", "document", "block", state["error"])
         d = Decision(state["name"], Status.REVIEW, Invoice(), [issue], "failed", state["sha"], trail=list(state.get("trail", [])) + ["commit_failed"])
         self._audit(d)
-        return {"decision": d, "issues": [issue], "trail": ["commit_failed"]}
+        return {"decision": d, "invoice": d.invoice, "issues": [issue], "trail": ["commit_failed"]}
 
     def _commit_duplicate(self, state):
         d = self._decision(state, Status.DUPLICATE, "commit_duplicate")
+        self._settle(state, d.status)
         self._audit(d)
         return {"decision": d, "trail": ["commit_duplicate"]}
 
@@ -195,6 +201,7 @@ class GraphInvoiceFlow:
     def _commit_human_approved(self, state):
         r = state["review"]
         d = self._decision(state, Status.APPROVED, "commit_human_approved", reviewed_by=r["reviewer"], review_note=r["reason"])
+        self._settle(state, d.status)
         self.memory.remember(d.invoice.vendor, d.invoice.bank_account)  # a person confirmed this vendor and account
         self._audit(d)
         return {"decision": d, "trail": ["commit_human_approved"]}
@@ -202,6 +209,7 @@ class GraphInvoiceFlow:
     def _commit_rejected(self, state):
         r = state["review"]
         d = self._decision(state, Status.REJECTED, "commit_rejected", reviewed_by=r["reviewer"], review_note=r["reason"])
+        self._settle(state, d.status)
         self._audit(d)
         return {"decision": d, "trail": ["commit_rejected"]}
 
@@ -220,7 +228,7 @@ class GraphInvoiceFlow:
             return "repair"
         return "commit_review"
 
-    def _after_commit_review(self, state):
+    def _to_reviewer(self, state):
         return "human_review" if self.human_review else END
 
     @staticmethod
@@ -242,19 +250,21 @@ class GraphInvoiceFlow:
         g.add_conditional_edges("assess", self._after_assess, {"commit_duplicate": "commit_duplicate", "commit_approved": "commit_approved",
                                                               "repair": "repair", "commit_review": "commit_review"})
         g.add_edge("repair", "assess")
-        for end in ("commit_failed", "commit_duplicate", "commit_approved"):
+        for end in ("commit_duplicate", "commit_approved"):
             g.add_edge(end, END)
         if self.human_review:
             for k, fn in {"human_review": self._human_review, "apply_correction": self._apply_correction,
                           "commit_human_approved": self._commit_human_approved, "commit_rejected": self._commit_rejected}.items():
                 g.add_node(k, fn)
-            g.add_conditional_edges("commit_review", self._after_commit_review, {"human_review": "human_review", END: END})
+            for parked in ("commit_failed", "commit_review"):
+                g.add_conditional_edges(parked, self._to_reviewer, {"human_review": "human_review", END: END})
             g.add_conditional_edges("human_review", self._after_review, {"human_review": "human_review", "commit_human_approved": "commit_human_approved",
                                                                          "commit_rejected": "commit_rejected", "apply_correction": "apply_correction"})
             g.add_edge("apply_correction", "assess")
             g.add_edge("commit_human_approved", END)
             g.add_edge("commit_rejected", END)
         else:
+            g.add_edge("commit_failed", END)
             g.add_edge("commit_review", END)
         return g
 

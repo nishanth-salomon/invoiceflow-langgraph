@@ -14,7 +14,7 @@ ingest -> extract -> assess --(exact duplicate)---------------------------> comm
               |         \--(blocking issue)--> commit_review --> [human_review] --approve--> commit_human_approved
               |                                                      |  \--reject-----> commit_rejected
               |                                                      \--correct--> apply_correction --> assess
-              \--(reader raised)--> commit_failed
+              \--(reader raised)--> commit_failed --> [human_review] --reject--> commit_rejected
 ```
 
 ## What is in the box
@@ -30,15 +30,16 @@ ingest -> extract -> assess --(exact duplicate)---------------------------> comm
 ## Run
 ```
 pip install -r requirements.txt          # now includes langgraph + langgraph-checkpoint-sqlite
-python -m pytest -q                      # 170 tests, no network, no cost
+python -m pytest -q                      # 175 tests, no network, no cost
 python eval.py                           # original scorecard on the copy: 14/14, 5 auto-approved, 0 wrong
 python demo/run_demo.py                  # regenerate the showcase page
 uvicorn invoiceflow.graph_api:app        # review-queue API (same env vars as invoiceflow.api)
 ```
 
 ## What was verified
-- **Tests:** 170 pass (130 original + 32 graph + 8 API). The graph suite covers parity with the plain pipeline on all 14 files (decisions, audit rows,
-  ledger, vendor memory), routing paths, bounded repair, a repair that tries to launder invented numbers, human review rules, restart in
+- **Tests:** 175 pass (130 original + 37 graph + 8 API). The graph suite covers parity with the plain pipeline on all 14 files (decisions, audit rows,
+  ledger, vendor memory), routing paths, bounded repair, a repair that tries to launder invented numbers, human review rules, unreadable files
+  waiting in the queue (reject only), one ledger row per document with its current status, restart in
   two real processes under LangGraph's strict deserialization, and 4 concurrent uploads of one invoice.
 - **Mutation-checked:** six deliberate bugs in the graph/policy (no lock, unbounded repair, humans may approve a total mismatch, own ledger
   row not ignored, parked item not recorded, bank-change callback not required) and removal of the checkpoint allowlist were each caught.

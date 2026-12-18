@@ -12,7 +12,17 @@ class Ledger:
         self.path = Path(path) if path else None
         self.rows = []
         if self.path and self.path.exists():
-            self.rows = [json.loads(x) for x in self.path.read_text(encoding="utf-8").splitlines() if x.strip()]
+            for x in self.path.read_text(encoding="utf-8").splitlines():
+                if x.strip():
+                    self._put(json.loads(x))
+
+    def _put(self, row):
+        """One row per document (sha256): a later record of the same document replaces the earlier one."""
+        for i, r in enumerate(self.rows):
+            if r["sha256"] == row["sha256"]:
+                self.rows[i] = row
+                return
+        self.rows.append(row)
 
     def check(self, inv, sha, cfg, ignore_sha=None):
         """Return (is_exact_duplicate, issues). `ignore_sha` skips this document's own earlier row (re-assessment after a correction)."""
@@ -41,8 +51,8 @@ class Ledger:
         row = {"file": file, "sha256": sha, "vendor": normalize_vendor(inv.vendor), "number": norm_number(inv.invoice_number),
                "total": str(inv.total) if inv.total is not None else None,
                "date": inv.invoice_date.isoformat() if inv.invoice_date else None, "status": status}
-        self.rows.append(row)
-        if self.path:
+        self._put(row)
+        if self.path:  # the file stays append-only (a history); loading it keeps the latest row per document
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row) + "\n")
